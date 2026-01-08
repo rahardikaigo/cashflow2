@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Arus Kas Keuangan</title>
+
+<style>
+:root{--g:#2ecc71;--r:#e74c3c;--b:#3498db}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui;background:#f4f6f8}
+header{background:var(--g);color:#fff;padding:16px;text-align:center;font-size:20px;font-weight:600}
+.container{max-width:1200px;margin:auto;padding:15px}
+.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:16px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+.flex{display:flex;gap:10px;flex-wrap:wrap}
+button{padding:10px 14px;border:none;border-radius:8px;cursor:pointer;font-weight:600}
+.green{background:var(--g);color:#fff}
+.red{background:var(--r);color:#fff}
+.blue{background:var(--b);color:#fff}
+.gray{background:#bdc3c7}
+input,select{width:100%;padding:10px;border-radius:8px;border:1px solid #ccc;margin:6px 0}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px;border-bottom:1px solid #eee}
+.center{text-align:center}
+.total{font-size:32px;font-weight:700}
+.hidden{display:none}
+canvas{width:100%;height:160px}
+small{color:#777}
+</style>
+</head>
+
+<body>
+<header>📊 Arus Kas Keuangan</header>
+
+<div class="container" id="loginBox">
+<div class="card center">
+<h3>🔐 Login</h3>
+<select id="userSelect"></select>
+<input type="password" id="pinInput" placeholder="PIN">
+<button class="green" onclick="login()">Masuk</button>
+<p id="loginMsg"></p>
+<button onclick="addUser()">➕ Tambah User</button>
+</div>
+</div>
+
+<div class="container hidden" id="app">
+
+<div class="card center">
+<div>Saldo Total</div>
+<div class="total" id="totalSaldo">Rp 0</div>
+<small>Auto-save aktif</small>
+</div>
+
+<div class="card">
+<h3>➕ Transaksi</h3>
+<select id="txType">
+<option value="in">Pemasukan</option>
+<option value="out">Pengeluaran</option>
+<option value="tf">Transfer</option>
+</select>
+<select id="fromAcc"></select>
+<select id="toAcc" class="hidden"></select>
+<input id="category" placeholder="Kategori">
+<input type="number" id="amount" placeholder="Jumlah">
+<button class="green" onclick="addTransaction()">Simpan</button>
+</div>
+
+<div class="card">
+<h3>🎯 Target Tabungan</h3>
+<input id="goalName" placeholder="Nama target">
+<input type="number" id="goalTarget" placeholder="Target Rp">
+<button class="blue" onclick="addGoal()">Tambah Target</button>
+<div id="goalList"></div>
+</div>
+
+<div class="card">
+<h3>📈 Cashflow</h3>
+<canvas id="chart"></canvas>
+</div>
+
+<div class="card">
+<h3>📜 Riwayat</h3>
+<table>
+<thead>
+<tr><th>Tanggal</th><th>Jenis</th><th>Akun</th><th>Jumlah</th></tr>
+</thead>
+<tbody id="txList"></tbody>
+</table>
+</div>
+
+<div class="card flex">
+<button class="blue" onclick="exportCSV()">Export CSV</button>
+<button class="gray" onclick="backup()">Backup</button>
+<button class="gray" onclick="restore()">Restore</button>
+<button class="red" onclick="resetUser()">Reset User</button>
+<button onclick="logout()">Logout</button>
+</div>
+
+</div>
+
+<script>
+/* ========= DATABASE ========= */
+const DBKEY="ARUS_KAS_FINAL";
+let db=JSON.parse(localStorage.getItem(DBKEY))||{
+ users:{
+  admin:{pin:btoa("1234"),accounts:{Cash:0,Bank:0},tx:[],goals:[]}
+ },
+ current:null
+};
+
+/* ========= UTIL ========= */
+const save=()=>localStorage.setItem(DBKEY,JSON.stringify(db));
+const rupiah=n=>"Rp "+n.toLocaleString("id-ID");
+
+/* ========= LOGIN ========= */
+function loadUsers(){
+ userSelect.innerHTML="";
+ Object.keys(db.users).forEach(u=>userSelect.innerHTML+=`<option>${u}</option>`);
+}
+function login(){
+ let u=userSelect.value;
+ if(btoa(pinInput.value)===db.users[u].pin){
+  db.current=u;save();
+  loginBox.classList.add("hidden");
+  app.classList.remove("hidden");
+  loadApp();
+ }else loginMsg.innerText="PIN salah";
+}
+function logout(){location.reload();}
+function addUser(){
+ let u=prompt("Nama user:");
+ let p=prompt("PIN:");
+ if(!u||!p) return;
+ db.users[u]={pin:btoa(p),accounts:{Cash:0},tx:[],goals:[]};
+ save();loadUsers();
+}
+
+/* ========= APP ========= */
+txType.onchange=()=>toAcc.classList.toggle("hidden",txType.value!=="tf");
+
+function loadApp(){
+ fromAcc.innerHTML=toAcc.innerHTML="";
+ Object.keys(db.users[db.current].accounts).forEach(a=>{
+  fromAcc.innerHTML+=`<option>${a}</option>`;
+  toAcc.innerHTML+=`<option>${a}</option>`;
+ });
+ render();
+}
+
+function addTransaction(){
+ let u=db.users[db.current];
+ let amt=Number(amount.value);
+ if(amt<=0) return alert("Jumlah tidak valid");
+ let f=fromAcc.value, t=toAcc.value;
+
+ if(txType.value==="in") u.accounts[f]+=amt;
+ if(txType.value==="out") u.accounts[f]-=amt;
+ if(txType.value==="tf"){u.accounts[f]-=amt;u.accounts[t]+=amt;}
+
+ u.tx.push({time:new Date().toISOString(),type:txType.value,acc:f,amt});
+ save();amount.value="";render();
+}
+
+function render(){
+ let u=db.users[db.current];
+ let saldo=Object.values(u.accounts).reduce((a,b)=>a+b,0);
+ totalSaldo.innerText=rupiah(saldo);
+
+ txList.innerHTML="";
+ u.tx.slice().reverse().forEach(x=>{
+  txList.innerHTML+=`
+  <tr>
+   <td>${new Date(x.time).toLocaleDateString()}</td>
+   <td>${x.type}</td>
+   <td>${x.acc}</td>
+   <td>${rupiah(x.amt)}</td>
+  </tr>`;
+ });
+
+ drawChart(u.tx);
+ renderGoals(saldo);
+}
+
+/* ========= CHART ========= */
+function drawChart(data){
+ let c=chart.getContext("2d");
+ c.clearRect(0,0,chart.width,chart.height);
+ let x=0,y=chart.height/2;
+ data.forEach(v=>{
+  let h=(v.type==="in"?-1:1)*v.amt/200;
+  c.beginPath();
+  c.moveTo(x,y);
+  x+=20;y+=h;
+  c.lineTo(x,y);
+  c.strokeStyle=v.type==="in"?"green":"red";
+  c.stroke();
+ });
+}
+
+/* ========= GOALS ========= */
+function addGoal(){
+ let n=goalName.value;
+ let t=Number(goalTarget.value);
+ if(!n||t<=0) return;
+ db.users[db.current].goals.push({n,t});
+ save();goalName.value="";render();
+}
+function renderGoals(s){
+ goalList.innerHTML="";
+ db.users[db.current].goals.forEach(g=>{
+  let p=Math.min(100,(s/g.t)*100).toFixed(1);
+  goalList.innerHTML+=`<p>${g.n}: ${p}%</p>`;
+ });
+}
+
+/* ========= DATA ========= */
+function exportCSV(){
+ let u=db.users[db.current];
+ let csv="Tanggal,Jenis,Akun,Jumlah\n";
+ u.tx.forEach(x=>csv+=`${x.time},${x.type},${x.acc},${x.amt}\n`);
+ let b=new Blob([csv]);
+ let a=document.createElement("a");
+ a.href=URL.createObjectURL(b);
+ a.download="arus-kas.csv";
+ a.click();
+}
+function backup(){
+ let b=new Blob([JSON.stringify(db)]);
+ let a=document.createElement("a");
+ a.href=URL.createObjectURL(b);
+ a.download="backup.json";
+ a.click();
+}
+function restore(){
+ let i=document.createElement("input");
+ i.type="file";
+ i.onchange=e=>{
+  let r=new FileReader();
+  r.onload=()=>{db=JSON.parse(r.result);save();location.reload();}
+  r.readAsText(e.target.files[0]);
+ };
+ i.click();
+}
+function resetUser(){
+ if(confirm("Reset semua data user ini?")){
+  let u=db.users[db.current];
+  u.tx=[];u.goals=[];
+  Object.keys(u.accounts).forEach(a=>u.accounts[a]=0);
+  save();render();
+ }
+}
+
+loadUsers();
+</script>
+</body>
+</html>
